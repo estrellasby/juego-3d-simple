@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sala con bola 3D</title>
-<meta name="claude:search" content="Una escena 3D sencilla en el navegador: mueves una bola blanca que rueda por una sala cerrada de piso negro con paredes grises. Se controla con el teclado (flechas o WASD) y la cámara queda fija mostrando toda la sala. Una lámpara en el techo ilumina la sala y proyecta sombras. Primer proyecto con Three.js.">
+<meta name="claude:search" content="Una escena 3D sencilla en el navegador: mueves una bola blanca que rueda por una sala cerrada de piso negro con paredes grises. Se controla con el teclado (flechas o WASD) o, en el teléfono, con un joystick táctil que aparece al tocar la pantalla, y la cámara queda fija mostrando toda la sala. Una lámpara en el techo ilumina la sala y proyecta sombras. Primer proyecto con Three.js.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -12,12 +12,17 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--deep);color:var(--ink);font:16px/1.4 Fredoka,system-ui,sans-serif}
 canvas{display:block}
+body{touch-action:none;user-select:none;-webkit-user-select:none}
+#stick{position:fixed;left:24px;bottom:calc(24px + env(safe-area-inset-bottom));width:140px;height:140px;border-radius:50%;background:#ffffff1a;border:2px solid #ffffff55;display:none}
+#stick.on{display:block}
+#knob{position:absolute;left:45px;top:45px;width:50px;height:50px;border-radius:50%;background:#fff;box-shadow:0 2px 8px #0008;pointer-events:none}
 #hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
 .pill{background:#000000aa;padding:8px 16px;border-radius:999px;font-weight:500;font-size:16px}
 </style>
 </head>
 <body>
-<div id="hud"><span class="pill">Mueve la bola con las flechas o WASD</span></div>
+<div id="hud"><span class="pill" id="hint">Mueve la bola con las flechas o WASD</span></div>
+<div id="stick"><div id="knob"></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 {
@@ -85,10 +90,43 @@ body.castShadow = true;
 player.add(body);
 scene.add(player);
 
-// ---------- 5. Controles (teclado) ----------
+// ---------- 5. Controles (teclado y joystick táctil) ----------
 const keys = {};
 addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
 addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+// ---------- Joystick táctil: solo aparece si alguien toca la pantalla ----------
+const stick = document.getElementById('stick'), knob = document.getElementById('knob');
+const MAX = 45;               // cuánto se puede alejar la perilla del centro
+const joy = { id: null, x: 0, y: 0 }; // x, y van de -1 a 1
+
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' || stick.classList.contains('on')) return;
+  stick.classList.add('on'); // primer toque: mostrar el joystick
+  document.getElementById('hint').textContent = 'Usa el joystick para mover la bola';
+});
+
+function moveKnob(e) {
+  const r = stick.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const len = Math.hypot(dx, dy);
+  if (len > MAX) { dx *= MAX / len; dy *= MAX / len; }
+  joy.x = dx / MAX; joy.y = dy / MAX;
+  knob.style.transform = `translate(${dx}px,${dy}px)`;
+}
+stick.addEventListener('pointerdown', e => {
+  joy.id = e.pointerId;
+  stick.setPointerCapture(e.pointerId);
+  moveKnob(e);
+});
+stick.addEventListener('pointermove', e => { if (e.pointerId === joy.id) moveKnob(e); });
+function release(e) {
+  if (e.pointerId !== joy.id) return;
+  joy.id = null; joy.x = joy.y = 0;
+  knob.style.transform = '';
+}
+stick.addEventListener('pointerup', release);
+stick.addEventListener('pointercancel', release);
 
 // ---------- 6. Bucle principal ----------
 const clock = new THREE.Clock();
@@ -96,24 +134,24 @@ const SPEED = 7;
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
 
-  // Dirección según las teclas
+  // Dirección según las teclas o el joystick
   let mx = (keys.arrowright || keys.d ? 1 : 0) - (keys.arrowleft || keys.a ? 1 : 0);
   let mz = (keys.arrowdown || keys.s ? 1 : 0) - (keys.arrowup || keys.w ? 1 : 0);
+  if (joy.id !== null) { mx = joy.x; mz = joy.y; } // el joystick manda si se está usando
   const len = Math.hypot(mx, mz);
   if (len > 0.1) {
-    mx /= len; mz /= len;
+    if (len > 1) { mx /= len; mz /= len; } // con el joystick se puede ir más despacio
     const step = SPEED * dt;
     player.position.x += mx * step;
     player.position.z += mz * step;
     // Hacer que la bola ruede
-    const axis = new THREE.Vector3(mz, 0, -mx);
-    body.rotateOnWorldAxis(axis, step / R);
+    const axis = new THREE.Vector3(mz, 0, -mx).normalize();
+    body.rotateOnWorldAxis(axis, step * Math.min(len, 1) / R);
   }
   // No atravesar las paredes
   const lim = HALF - 0.5 - R;
   player.position.x = THREE.MathUtils.clamp(player.position.x, -lim, lim);
   player.position.z = THREE.MathUtils.clamp(player.position.z, -lim, lim);
-
 
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
